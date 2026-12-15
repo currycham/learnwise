@@ -5,8 +5,8 @@ import random
 import re
 
 from . import db, prompts
-from .llm import LLMError, chat_json
-from .schema import shuffle_quiz, validate
+from .llm import OutputTruncated, chat_json
+from .schema import shuffle_quiz, single_question, validate
 from .search import digest, search
 
 log = logging.getLogger("learnwise.pipeline")
@@ -60,6 +60,9 @@ def check_map(m: dict) -> list[str]:
             if not k or k in seen:
                 continue
             n["name"] = name
+            goal = n.get("one_line")
+            if not isinstance(goal, str) or not goal.strip() or len(goal) > 60 or goal.strip().startswith(("了解", "熟悉", "掌握")):
+                e.append(f"{name} 需要具体可检验的学习目标，限 60 字")
             n["prereqs"] = [p for p in (n.get("prereqs") or []) if normkey(p) in seen][:3]
             n["aliases"] = [str(a).strip() for a in (n.get("aliases") or []) if str(a).strip() and normkey(a) != k][:4]
             try:
@@ -176,7 +179,7 @@ def page_map(graph: dict, cid: int) -> tuple[dict, list[str], list[str]]:
 # ---------- 学习页 ----------
 def fill_page(p: dict, *, name: str, domain: str, level: str, minutes: int, m: dict, results: list[dict]) -> dict:
     """把系统负责的字段填上，清理来源。"""
-    p["schema_version"] = 1
+    p["schema_version"] = 2
     c = p.get("concept") if isinstance(p.get("concept"), dict) else {}
     c.update(name=name, domain=domain, level=level, minutes=minutes)
     c.setdefault("aliases", [])
@@ -199,7 +202,58 @@ def fill_page(p: dict, *, name: str, domain: str, level: str, minutes: int, m: d
     return p
 
 
+def review_page(page, goal, actor):
+    msgs = [{"role": "system", "content": prompts.CHECK_SYSTEM},
+            {"role": "user", "content": f"档位：{page['concept']['level']}，目标：{goal}\n\n" + json.dumps(page, ensure_ascii=False)}]
+    try:
+        check = chat_json(msgs, tier="pro", task="check", actor=actor, max_tokens=16000, effort="high", temperature=0.2)
+    except OutputTruncated:
+        check = chat_json(msgs, tier="pro", task="check", actor=actor, max_tokens=24000, effort="low", temperature=0.2)
+    issues = check.get("issues")
+    if check.get("safe") is not True or not isinstance(issues, list) or not all(isinstance(i, dict) for i in issues):
+        raise PipelineError("内容审核没通过")
+    return {"score": check.get("score"), "issues_before": issues, "revised": False}
+
+
+def repair_questions(page, actor):
+    """只重写格式不合格的短问句，避免重写全文时引入新错误。"""
+    bad = {}
+    for i, chunk in enumerate(page.get("chunks") or []):
+        for key in ("probe", "hint"):
+            if not single_question(chunk.get(key)):
+                bad[f"{i}.{key}"] = chunk
+    if not bad:
+        return
+    fixes = chat_json([{"role": "system", "content": prompts.QUESTION_FIX_SYSTEM},
+                       {"role": "user", "content": json.dumps(bad, ensure_ascii=False)}],
+                      tier="pro", task="page_fix", actor=actor, max_tokens=5000, temperature=0.2)
+    for name in bad:
+        idx, key = name.split(".")
+        if single_question(fixes.get(name)):
+            page["chunks"][int(idx)][key] = fixes[name]
+
+
+def validate_candidate(page, fill, actor, retries):
+    for attempt in range(retries + 1):
+        repair_questions(page, actor)
+        errs = validate(page)
+        if not errs:
+            return page
+        if attempt == retries:
+            raise PipelineError("页面结构没通过校验：" + "；".join(errs[:5]))
+        page = fill(chat_json([{"role": "system", "content": prompts.REVISE_SYSTEM},
+                               {"role": "user", "content": prompts.revise_user(page, [], errs)}],
+                              tier="pro", task="page_fix", actor=actor, max_tokens=32000, effort="low", temperature=0.3))
+
+
 def build_page(page_id: int, actor: str) -> None:
+    page, quality = generate_page(page_id, actor)
+    db.run("UPDATE pages SET data = ?, quality = ?, status = 'ready', error = '' WHERE id = ?",
+           json.dumps(page, ensure_ascii=False), json.dumps(quality, ensure_ascii=False), page_id)
+
+
+def generate_page(page_id: int, actor: str, *, goal: str = "") -> tuple[dict, dict]:
+    """生成候选内容并质检，不改动现有学习页。"""
     row = db.one("SELECT * FROM pages WHERE id = ?", page_id)
     d = db.one("SELECT * FROM domains WHERE id = ?", row["domain_id"])
     graph = domain_graph(d["id"])
@@ -208,43 +262,24 @@ def build_page(page_id: int, actor: str) -> None:
         raise PipelineError("这个知识点不在领域地图里")
     m, prereqs, unlocks = page_map(graph, node["id"])
     level = row["level"]
-    results = search([f"{node['name']} {d['name']} 是什么 原理", f"{node['name']} 例子 常见误区"], actor)
+    results = search([f"{node['name']} {d['name']} 是什么 原理", f"{d['name']} {node['name']} 实例 常见误区"], actor)
     fill = lambda p: fill_page(p, name=node["name"], domain=d["name"], level=level, minutes=30, m=m, results=results)
 
     msgs = [{"role": "system", "content": prompts.PAGE_SYSTEM},
-            {"role": "user", "content": prompts.page_user(d["name"], node["name"], level, node["one_line"], prereqs, unlocks,
+            {"role": "user", "content": prompts.page_user(d["name"], node["name"], level, goal or node["one_line"], prereqs, unlocks,
                                                           STAGES[node["stage"]], d["risk"], digest(results))}]
     page = fill(chat_json(msgs, tier="pro", task="page", actor=actor, max_tokens=32000, effort="low", temperature=0.7))
-    errs = validate(page)
-    for _ in range(2):
-        if not errs:
-            break
-        page = fill(chat_json([{"role": "system", "content": prompts.REVISE_SYSTEM},
-                               {"role": "user", "content": prompts.revise_user(page, [], errs)}],
-                              tier="pro", task="page_fix", actor=actor, max_tokens=32000, effort="low", temperature=0.3))
-        errs = validate(page)
-    if errs:
-        raise PipelineError("页面结构没通过校验：" + "；".join(errs[:5]))
+    page = validate_candidate(page, fill, actor, retries=2)
 
-    check = chat_json([{"role": "system", "content": prompts.CHECK_SYSTEM},
-                       {"role": "user", "content": f"档位：{level}\n\n" + json.dumps(page, ensure_ascii=False)}],
-                      tier="pro", task="check", actor=actor, max_tokens=16000, effort="high", temperature=0.2)
-    issues = [i for i in (check.get("issues") or []) if isinstance(i, dict)]
-    quality = {"score": check.get("score"), "issues_before": issues, "revised": False}
-    if check.get("safe") is False:
-        db.run("UPDATE pages SET quality = ? WHERE id = ?", json.dumps(quality, ensure_ascii=False), page_id)
-        raise PipelineError("内容审核没通过")
+    quality = review_page(page, goal or node["one_line"], actor)
+    issues = quality["issues_before"]
     if issues:
-        try:
-            fixed = fill(chat_json([{"role": "system", "content": prompts.REVISE_SYSTEM},
-                                    {"role": "user", "content": prompts.revise_user(page, issues)}],
-                                   tier="pro", task="revise", actor=actor, max_tokens=32000, effort="low", temperature=0.3))
-            if not validate(fixed):
-                page, quality["revised"] = fixed, True
-        except LLMError as e:
-            log.warning("page %s 修正失败，保留修正前版本：%s", page_id, e)
-    db.run("UPDATE pages SET data = ?, quality = ?, status = 'ready', error = '' WHERE id = ?",
-           json.dumps(page, ensure_ascii=False), json.dumps(quality, ensure_ascii=False), page_id)
+        page = fill(chat_json([{"role": "system", "content": prompts.REVISE_SYSTEM},
+                               {"role": "user", "content": prompts.revise_user(page, issues)}],
+                              tier="pro", task="revise", actor=actor, max_tokens=32000, effort="low", temperature=0.3))
+        page = validate_candidate(page, fill, actor, retries=1)
+        quality["revised"] = True
+    return page, quality
 
 
 # ---------- 诊断题 ----------
@@ -252,7 +287,7 @@ def build_diagnostic(domain_id: int, actor: str) -> None:
     d = db.one("SELECT * FROM domains WHERE id = ?", domain_id)
     graph = domain_graph(domain_id)
     names = {normkey(n["name"]): n for n in graph["nodes"]}
-    text = "\n".join(f"{STAGES[s]}：" + "、".join(n["name"] for n in graph["nodes"] if n["stage"] == s) for s in range(3))
+    text = "\n".join(f"{STAGES[n['stage']]} · {n['name']}（{n['one_line']}）" for n in graph["nodes"])
     out = chat_json([{"role": "system", "content": prompts.DIAG_SYSTEM},
                      {"role": "user", "content": f"领域：{d['name']}\n\n领域地图：\n{text}"}],
                     tier="pro", task="diagnostic", actor=actor, max_tokens=12000, effort="low", temperature=0.5)

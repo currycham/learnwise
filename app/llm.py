@@ -17,6 +17,10 @@ class BudgetExceeded(LLMError):
     pass
 
 
+class OutputTruncated(LLMError):
+    pass
+
+
 def record(task: str, actor: str, cost: float, prompt: int = 0, cached: int = 0, completion: int = 0) -> None:
     db.run("INSERT INTO llm_usage (task, actor, prompt_tokens, cached_tokens, completion_tokens, cost) VALUES (?,?,?,?,?,?)",
            task, actor, prompt, cached, completion, cost)
@@ -64,7 +68,7 @@ def chat(messages: list[dict], *, tier: str = "pro", task: str, actor: str = "",
     record(task, actor, ((prompt - cached) * pin + cached * pcached + completion * pout) / 1e6, prompt, cached, completion)
     choice = data["choices"][0]
     if choice.get("finish_reason") == "length":
-        raise LLMError("模型输出被截断")
+        raise OutputTruncated("模型输出被截断")
     return choice["message"].get("content") or ""
 
 

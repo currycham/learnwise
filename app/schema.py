@@ -18,6 +18,10 @@ def is_str(v):
     return isinstance(v, str) and v.strip() != ""
 
 
+def single_question(value):
+    return is_str(value) and len(re.findall(r"[?？]", value)) == 1 and value.strip().endswith(("?", "？"))
+
+
 def strs(v, lo, hi):
     return isinstance(v, list) and lo <= len(v) <= hi and all(is_str(x) for x in v)
 
@@ -32,7 +36,8 @@ def validate(p):
 
     if not isinstance(p, dict):
         return ["不是对象"]
-    need(p.get("schema_version") == 1, "schema_version 需要是 1")
+    need(p.get("schema_version") in (1, 2), "schema_version 需要是 1 或 2")
+    guided = p.get("schema_version") == 2
 
     c = p.get("concept") or {}
     need(is_str(c.get("name")) and is_str(c.get("domain")) and is_str(c.get("one_line")), "concept.name / domain / one_line 缺失")
@@ -68,6 +73,11 @@ def validate(p):
     need(isinstance(ch, list) and 3 <= len(ch) <= 5, f"chunks 需要 3–5 块（现在 {len(ch or [])}）")
     for i, k in enumerate(ch or []):
         at = f"chunks[{i}]"
+        if guided:
+            for key in ("probe", "hint"):
+                value = k.get(key)
+                need(single_question(value), f"{at}.{key} 必须是单个问句")
+            need(k.get("probe") != k.get("hint") and is_str(k.get("criterion")), f"{at} 追问重复或缺少达标依据")
         need(is_str(k.get("title")) and is_str(k.get("one")), f"{at}.title / one 缺失")
         need(strs(k.get("core"), 2, 4), f"{at}.core 需要 2–4 段")
         need(isinstance(k.get("analogy"), str) and (level == "深入" or is_str(k.get("analogy"))), f"{at}.analogy 缺失")
@@ -110,6 +120,18 @@ def validate(p):
         seq = "".join(str(q.get("answer")) for q in qz)
         need(not re.fullmatch(r"(0123)+|(3210)+|(\d)\3*", seq) and not re.match(r"^(\d{2,4})\1{1,}", seq), f"quiz 正确答案位置有规律（{seq}）")
 
+    if guided:
+        need(all(any(q.get("chunk") == i for q in qz or []) for i in range(1, n_chunks + 1)),
+             "quiz.chunk 必须覆盖每一块")
+        if level == "进阶":
+            need([x.get("type") for x in pa or []] == ["worked", "faded", "solo"], "进阶练习需要按 worked → faded → solo 排列")
+        if level == "启蒙":
+            need("worked" in types, "启蒙至少需要一道完整范例")
+        task = p.get("checkpoint")
+        need(isinstance(task, dict) and is_str(task.get("q")) and is_str(task.get("answer"))
+             and strs(task.get("criteria"), n_chunks, n_chunks) and len(set(task["criteria"])) == n_chunks,
+             "checkpoint 需要综合题 q、示范 answer 和按每块一条的不同 criteria")
+
     f = p.get("feynman") or {}
     need(is_str(f.get("prompt")) and strs(f.get("key_points"), 3, 5) and strs(f.get("common_gaps"), 2, 3), "feynman 缺失或条数不对")
     t = p.get("transfer") or {}
@@ -137,7 +159,8 @@ def quiz_order_ok(quiz) -> bool:
 def shuffle_quiz(page) -> None:
     """模型排的正确答案位置常有规律：本地打乱选项顺序，直到分布均匀、没有规律。"""
     quiz = page.get("quiz") or []
-    if len(quiz) != 8 or not all(isinstance(q.get("options"), list) and len(q["options"]) == 4 and isinstance(q.get("answer"), int) for q in quiz):
+    if len(quiz) != 8 or not all(isinstance(q.get("options"), list) and len(q["options"]) == 4
+                                and isinstance(q.get("answer"), int) and 0 <= q["answer"] < 4 for q in quiz):
         return
     rng = random.Random()
     for _ in range(200):

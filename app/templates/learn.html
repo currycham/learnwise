@@ -114,6 +114,18 @@ section{margin:0 0 28px}
 .chunk h3{font-size:20px;margin:2px 0 6px}
 .chunk .one{font-size:17px;font-weight:600;margin:0 0 10px;padding:8px 12px;background:var(--accent-soft);border-radius:8px}
 .chunk p{margin:0 0 10px}
+.reason{margin:14px 0 4px}
+.reason textarea{display:block;min-height:76px;margin:12px 0 4px}
+.reason summary,.explain>summary{cursor:pointer;min-height:44px;line-height:1.6;padding:10px 0;font-size:15px;color:var(--accent)}
+.reason details[open] summary{padding-bottom:4px}
+.reason .hint{color:var(--muted);font-size:15px}
+.explain>summary{font-weight:600}
+.explain[open]>summary{margin-bottom:10px;border-bottom:1px solid var(--line)}
+.criteria{padding:0;list-style:none;margin:12px 0}
+.criteria li{display:flex;align-items:baseline;gap:10px;border-bottom:1px solid var(--line);padding:8px 0}
+.criteria label{flex:1;cursor:pointer}
+.criteria input{accent-color:var(--accent);margin:0 8px 0 0}
+.criteria a{flex:none;font-size:14px}
 .aside{border-radius:8px;padding:10px 14px;margin:12px 0;font-size:15px}
 .aside .h{font-size:12px;font-weight:700;letter-spacing:.05em;display:block;margin-bottom:2px}
 .aside.an{background:var(--glow-soft)} .aside.an .h{color:var(--glow)}
@@ -226,7 +238,7 @@ const LW = Object.assign({ home: 'index.html', api: false, links: [], loggedIn: 
 <script>
 (() => {
 const P = PAGE, C = P.concept;
-const KEY = 'learnwise:' + C.domain + ':' + C.name + ':' + C.level;
+const KEY = 'learnwise:' + C.domain + ':' + C.name + ':' + C.level + (P.schema_version === 2 ? ':v2' : '');
 const store = {
   get(k, d) { try { const v = localStorage.getItem(KEY + ':' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem(KEY + ':' + k, JSON.stringify(v)); } catch {} },
@@ -245,7 +257,9 @@ const LV_TIP = { '启蒙': '从零开始，先建立直觉', '进阶': '精确�
 
 const STEPS = [['hook', '开场'], ['predict', '先猜'], ['map', '定位'], ['learn', '精学'], ['practice', '练习']];
 if (P.debates?.length) STEPS.push(['debates', '争议']);
-STEPS.push(['quiz', '闯关'], ['feynman', '费曼'], ['transfer', '迁移'], ['more', '延伸']);
+STEPS.push(['quiz', '闯关']);
+if (P.checkpoint) STEPS.push(['checkpoint', '综合实战']);
+STEPS.push(['feynman', '费曼'], ['transfer', '迁移'], ['more', '延伸']);
 
 function diagram(d) {
   if (!d) return '';
@@ -295,22 +309,29 @@ html += sec('map', '它在地图的哪里', '1 分钟', `<b>为什么先看地�
   <p style="margin:0 0 10px">${md(m.why_here)}</p>
   <div class="legend"><span>实线：前置知识</span><span style="color:var(--accent)">蓝框：学完可解锁</span><span style="color:var(--glow)">金框：本页，闯关及格后点亮</span></div></div>`);
 
-html += sec('learn', '精学', `${P.chunks.length} 块 · 约 15 分钟`, '<b>怎么学：</b>一块一块来。每块读完，不看上文先回答两道题，再点开对照——主动回忆比反复重读有效得多。',
+html += sec('learn', '精学', `${P.chunks.length} 块 · 约 15 分钟`, P.checkpoint
+  ? '先写下自己的判断。卡住时看一个小问题，再展开讲解，核对思路后试试两道回忆题。'
+  : '每块读完，先不看上文回答两道题，再点开对照。',
   P.chunks.map((k, i) => `<article class="card chunk" id="chunk-${i + 1}">
     <div class="no">第 ${i + 1} 块 / ${P.chunks.length}</div>
     <h3>${md(k.title)}</h3>
+    ${k.probe ? `<div class="reason"><p class="q" id="probe-${i}">${md(k.probe)}</p>
+      <textarea aria-labelledby="probe-${i}" placeholder="我的判断和依据…" rows="2"></textarea>
+      <details><summary>给我一个提示</summary><p class="hint">${md(k.hint)}</p></details>
+    </div><details class="explain"><summary>对照讲解，检验我的判断</summary>` : ''}
     <p class="one">${md(k.one)}</p>
     ${k.core.map(p => `<p>${md(p)}</p>`).join('')}
     ${diagram(k.diagram)}
     ${k.analogy ? `<div class="aside an"><span class="h">打个比方</span>${md(k.analogy)}</div>` : ''}
     <div class="aside ex"><span class="h">举个例子</span>${md(k.example)}</div>
     <div class="aside my"><span class="h">容易想错</span>${md(k.myth)}</div>
+    ${k.criterion ? `<p><b>学会这一块，你能做什么？</b><br>${md(k.criterion)}</p>` : ''}
     <div class="recall"><div class="h">合上上文，先在心里答一遍，再点开</div>
       ${k.recall.map((r, j) => `<div class="rq" data-card="${i}-${j}"><p class="q" style="font-weight:500">${md(r.q)}</p>
         <button class="btn ghost" type="button" data-act="show" style="font-size:14px;padding:3px 12px">点开对照</button>
         <div class="ans">${md(r.a)}</div>
         <div class="rate"><span class="muted" style="font-size:13px">我刚才：</span><button type="button" data-r="good">答上来了</button><button type="button" data-r="hard">模糊</button><button type="button" data-r="again">没想起来</button></div></div>`).join('')}
-    </div></article>`).join('') + `<p class="cards-note" id="cards-note"></p>`);
+    </div>${k.probe ? '</details>' : ''}</article>`).join('') + `<p class="cards-note" id="cards-note"></p>`);
 
 const PR_T = { worked: '看一遍：完整范例', faded: '补全：挖掉了几步', solo: '自己做', open: '开放题' };
 html += sec('practice', '练习', '5 分钟', {
@@ -327,6 +348,19 @@ if (P.debates?.length) html += sec('debates', '争议与前沿', '', '<b>为什�
 
 html += sec('quiz', '闯关', '8 题 · 约 4 分钟', '<b>为什么混着考：</b>题目里混入前置知识和新场景，逼你判断“这里该用哪个道理”，这正是真实使用时的样子。答对 6 题就能点亮地图。',
   `<div class="card" id="quiz-box"></div>`);
+
+if (P.checkpoint) {
+  const task = P.checkpoint;
+  html += sec('checkpoint', '综合实战', '独立完成', '先在新情境里做一次决定，再逐项核对。自评仅供复盘，不影响闯关成绩和家教等级。',
+    `<div class="card"><p class="q" id="case-question">${md(task.q)}</p>
+    <textarea aria-labelledby="case-question" placeholder="写下你的方案和判断依据…" rows="5"></textarea>
+    <details class="explain"><summary>查看示范与自评清单</summary>
+      <div>${md(task.answer)}</div>
+      <b>我的答案做到了哪些？</b>
+      <ul class="criteria">${task.criteria.map((line, i) => `<li><label><input type="checkbox">${md(line)}</label><a href="#chunk-${i+1}">回看第 ${i+1} 块</a></li>`).join('')}</ul>
+      <p class="muted" role="status" id="case-result"></p>
+    </details></div>`);
+}
 
 html += sec('feynman', '讲给别人听', '3 分钟', '<b>费曼学习法：</b>能用大白话讲清楚，才算真懂。卡住的地方，就是还没懂的地方。',
   `<div class="card"><p class="q">${md(P.feynman.prompt)}</p><textarea id="fey" placeholder="用你自己的话写，不要回头翻上面" style="min-height:140px"></textarea>
@@ -473,6 +507,17 @@ document.querySelectorAll('.rq').forEach(rq => {
 showNote();
 
 // —— 练习：揭晓答案 ——
+if (P.checkpoint) {
+  const checks = [...document.querySelectorAll('#checkpoint input')];
+  const update = () => {
+    const missing = checks.flatMap((el, i) => el.checked ? [] : [i + 1]);
+    document.getElementById('case-result').textContent = missing.length
+      ? `已核对 ${checks.length - missing.length} / ${checks.length} 项。还可以回看第 ${missing.join('、')} 块。`
+      : '全部要点已勾选。试着讲给别人听，看看哪些条件会改变你的结论。';
+  };
+  checks.forEach(el => el.onchange = update);
+  update();
+}
 document.querySelectorAll('#practice [data-act="reveal"]').forEach(b => b.onclick = () => { b.closest('.pr').querySelector('.reveal').classList.add('open'); b.remove(); markDone('practice'); });
 
 // —— 闯关：一题一题，连对有连击 ——

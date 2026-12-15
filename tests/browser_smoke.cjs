@@ -14,6 +14,7 @@ for i,name in enumerate(['递归','调用栈'],1):
  db.run('INSERT INTO domain_nodes(domain_id,concept_id,stage,ord) VALUES(1,?,0,?)',i,i)
 data=Path('fixtures/递归.json').read_text()
 db.run("INSERT INTO pages(id,domain_id,concept_id,level,status,data) VALUES(1,1,1,'进阶','ready',?)",data)
+db.run("INSERT INTO pages(id,domain_id,concept_id,level,status,data) VALUES(2,1,1,'启蒙','ready',?)",Path('fixtures/边际效用.json').read_text())
 db.run("INSERT INTO users(id,email) VALUES(1,'browser@example.com')")
 db.run("INSERT INTO sessions(token,user_id) VALUES('browser',1)")
 for i in range(2,9):
@@ -59,10 +60,20 @@ uvicorn.run(main.app,host='127.0.0.1',port=18406)
  await go(base,'/');assert.deepEqual(await evaluate(`[document.getElementById('topic').value,document.getElementById('goal').value]`),['概率论','看懂数据']);console.log('PASS login roundtrip preserves draft');
  await go(base,'/d/1');await checkLayout('mobile-map');
  await go(base,'/p/1');await checkLayout('mobile-learn');
+ assert(await evaluate("document.querySelector('.chunk .one').closest('details').open === false"));
+ await evaluate("document.querySelector('.reason summary').click();document.querySelector('#chunk-1').scrollIntoView()");
+ await delay(500);await checkLayout('mobile-reason');
+ assert(await evaluate("document.querySelector('.reason details').open && !document.querySelector('.chunk .explain').open"));
+ await evaluate("document.querySelector('.chunk .explain summary').click()");
+ assert(await evaluate("document.querySelector('.chunk .one').closest('details').open"));
+ await evaluate("document.querySelector('#checkpoint summary').click();document.querySelector('.criteria input').click();document.querySelector('#checkpoint').scrollIntoView()");
+ await delay(500);await checkLayout('mobile-checkpoint');
+ assert(await evaluate("document.querySelector('#case-result').innerText.includes('1 / 4')"));
  assert((await evaluate(`document.getElementById('next-learning').innerText`)).includes('调用栈'));
  assert((await evaluate(`document.getElementById('next-learning').innerText`)).includes('准备中'));
  await evaluate('scrollTo(0,document.body.scrollHeight)');await delay(100);
  assert(await evaluate(`(()=>{const r=document.getElementById('next-learning').getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight+1})()`));console.log('PASS next-page status and fixed action');
+ await go(base,'/p/2');assert(await evaluate("!document.querySelector('#checkpoint') && !!document.querySelector('.chunk .one').getClientRects().length"));
  await go(base,'/graph');await delay(1500);await checkLayout('mobile-graph');
  await cdp('Network.setCookie',{name:'lw_session',value:'browser',url:base});
  await go(base,'/');await checkLayout('mobile-member');

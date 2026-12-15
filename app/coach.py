@@ -59,7 +59,8 @@ def question(value):
 
 
 def request(uid, data, task, target, **params):
-    skills = [{k: chunk[k] for k in ("title", "one", "core", "myth")} for chunk in data["chunks"]]
+    skills = [{k: chunk[k] for k in ("title", "one", "core", "myth", "criterion") if k in chunk}
+              for chunk in data["chunks"]]
     context = dict(task=task, target=target, concept=data["concept"], skills=skills, **params)
     return chat_json([{"role": "system", "content": prompts.COACH_SYSTEM},
                       {"role": "user", "content": json.dumps(context, ensure_ascii=False)}],
@@ -68,6 +69,8 @@ def request(uid, data, task, target, **params):
 
 def assessment(uid, data, stage, target, skills):
     avoid = [q for skill in skills for q in skill["seen"][-2:]]
+    if data.get("checkpoint"):
+        avoid += [chunk["probe"] for chunk in data["chunks"]] + [data["checkpoint"]["q"]]
     questions = request(uid, data, stage, target, avoid=avoid).get("questions")
     count = len(skills) + (stage == "final")
     if not isinstance(questions, list) or len(questions) != count:
