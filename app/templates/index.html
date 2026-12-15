@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "domain_cards.html" import domain_cards %}
 {% block head %}<style>
 .hero{text-align:center;padding:30px 0 10px}
 .hero h1{font-size:40px;margin-bottom:8px}
@@ -9,11 +10,45 @@
 .chips{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:12px}
 .chips button{border:1px solid var(--line);background:var(--surface);border-radius:99px;padding:3px 12px;font-size:14px;cursor:pointer;color:var(--muted)}
 .chips button:hover{border-color:var(--accent);color:var(--accent)}
+.home-section{margin-top:32px}
+.section-head{display:flex;align-items:center;justify-content:space-between;gap:4px 16px;flex-wrap:wrap;margin-bottom:10px}
+.section-head h2{font-size:21px}
+.section-head a{display:inline-flex;align-items:center;min-height:44px;font-size:14px;text-decoration:none}
+.section-head a:hover{text-decoration:underline}
+.home-preview .grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+.home-preview .dcard .sum{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.graph-preview{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);align-items:center;position:relative;overflow:hidden;min-height:224px;border:1px solid #28324D;border-radius:var(--r);background:#090E1D;color:#F2F4FF;text-decoration:none}
+.graph-preview:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.graph-copy{padding:24px 0 24px 28px;z-index:1}
+.graph-copy h2{font-size:28px}
+.graph-copy p{margin:6px 0 12px;color:#BDC6DF;font-size:14px}
+.graph-open{font-size:14px;font-weight:600;color:#B2C4FF}
+.graph-preview:hover .graph-open{text-decoration:underline}
+.graph-sky{position:relative;aspect-ratio:2.2 / 1;overflow:hidden;
+  background:radial-gradient(ellipse at 40% 34%,#213663 0,transparent 40%),radial-gradient(ellipse at 68% 73%,#142F3A 0,transparent 32%);
+  }
+.graph-sky::before{content:"";position:absolute;inset:0;
+  background:radial-gradient(circle,#C0D2FF 0 1px,transparent 1.5px) 2px 9px/61px 49px,
+             radial-gradient(circle,#9BAFEA 0 .6px,transparent 1.2px) 4px 15px/37px 31px;
+  opacity:.4;mask-image:radial-gradient(ellipse,#000 22%,transparent 73%)}
+.graph-links{position:absolute;inset:0;background:linear-gradient(130deg,#8AB0FF88,#71DCC583 52%,#F5C98688);
+  clip-path:polygon(24% 63%,43% 30%,73% 36%,64% 70%,24% 63%,64% 69.5%,72.7% 36.4%,43% 30.5%,24% 63%,43% 30%,64% 70%,64.2% 69.6%,43.2% 29.8%)}
+.graph-star{position:absolute;left:var(--x);top:var(--y);width:6px;height:6px;border-radius:50%;transform:translate(-50%,-50%);background:#F9FAFF;color:var(--star);
+  box-shadow:0 0 0 4px color-mix(in srgb,currentColor 24%,transparent),0 0 15px 5px currentColor}
+.graph-star::before,.graph-star::after{content:"";position:absolute;width:1px;height:25px;top:50%;left:50%;transform:translate(-50%,-50%);background:linear-gradient(transparent,currentColor,transparent)}
+.graph-star::after{transform:translate(-50%,-50%) rotate(90deg)}
 .how{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:36px}
 .how div{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:14px}
 .how b{display:block;margin-bottom:4px}
 .how span{font-size:14px;color:var(--muted);line-height:1.6;display:block}
 @media (max-width:700px){.how{grid-template-columns:1fr 1fr}.hero h1{font-size:30px}}
+@media (max-width:760px){.home-preview .grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:560px){
+  .home-preview .grid{grid-template-columns:minmax(0,1fr)}
+  .graph-preview{grid-template-columns:minmax(0,1fr)}
+  .graph-copy{padding:20px 20px 0}
+  .graph-copy h2{font-size:24px}
+}
 </style>{% endblock %}
 {% block body %}
 <section class="hero">
@@ -30,27 +65,48 @@
   <div class="chips">{% for t in ["博弈论", "概率论", "Python 编程", "认知心理学", "摄影", "宏观经济学", "西方哲学", "机器学习"] %}<button type="button">{{ t }}</button>{% endfor %}</div>
 </section>
 
-{% if mine %}
-<h2 class="sec">我在学的</h2>
-<div class="grid">{% for m in mine %}
-  <a class="dcard" href="/d/{{ m.id }}"><b>{{ m.name }}</b>
-    <span class="sum">{% if m.status != 'ready' %}{{ '地图生成中…' if m.status == 'pending' else '生成失败，点进去重试' }}{% else %}点亮 {{ m.lit }} / {{ m.nodes }}{% if m.label %} · {{ m.label }}{% endif %}{% endif %}</span>
-    {% if m.nodes %}<div class="meter"><i style="width:{{ (m.lit / m.nodes * 100)|round }}%"></i></div>{% endif %}</a>
-{% endfor %}</div>
+{% if user %}
+<section class="home-section home-preview" id="mine" aria-labelledby="mine-title">
+  <div class="section-head">
+    <h2 id="mine-title">我在学的</h2>
+    <a href="/my-domains" aria-label="查看全部我在学的领域">查看全部 →</a>
+  </div>
+  {% if coaching %}<p><a href="/p/{{ coaching.id }}/coach">回到一对一家教 · {{ coaching.name }}（{{ coaching.level }}档） →</a></p>{% endif %}
+  {% if mine %}{{ domain_cards(mine, personal=true) }}
+  {% elif not coaching %}<p class="muted">还没有开始学习的领域。</p>{% endif %}
+</section>
 {% endif %}
 
-<h2 class="sec" style="display:flex;justify-content:space-between;align-items:baseline">大家在学的领域 <a href="/graph" style="font-size:15px;font-family:var(--f-body)">看全站知识星图 →</a></h2>
-{% if domains %}
-<div class="grid">{% for d in domains %}
-  <a class="dcard" href="/d/{{ d.id }}"><span class="cat">{{ d.category }}</span><b>{{ d.name }}</b><span class="sum">{{ d.summary }}</span>
-    <span class="small muted">{{ d.nodes }} 个知识点 · {{ d.pages }} 页已生成</span></a>
-{% endfor %}</div>
-{% else %}<p class="muted">还没有。输入你想学的第一个领域吧。</p>{% endif %}
+<section class="home-section" id="knowledge-graph" aria-labelledby="graph-title">
+  <a class="graph-preview" href="/graph">
+    <div class="graph-copy">
+      <h2 id="graph-title">知识星图</h2>
+      <p>{% if graph_stats.nodes %}{{ graph_stats.domains }} 个领域 · {{ graph_stats.nodes }} 个知识点{% else %}探索知识点之间的联系{% endif %}</p>
+      <span class="graph-open">打开 3D 星图 →</span>
+    </div>
+    <div class="graph-sky" aria-hidden="true">
+      <div class="graph-links"></div>
+      <i class="graph-star" style="--x:24%;--y:63%;--star:#B5A1F1"></i>
+      <i class="graph-star" style="--x:43%;--y:30%;--star:#8AAFFF"></i>
+      <i class="graph-star" style="--x:64%;--y:70%;--star:#71DCC5"></i>
+      <i class="graph-star" style="--x:73%;--y:36%;--star:#F5C986"></i>
+    </div>
+  </a>
+</section>
+
+<section class="home-section home-preview" id="discover" aria-labelledby="discover-title">
+  <div class="section-head">
+    <h2 id="discover-title">大家在学的领域</h2>
+    <a href="/domains" aria-label="查看全部公开领域">查看全部 →</a>
+  </div>
+  {% if domains %}{{ domain_cards(domains) }}
+  {% else %}<p class="muted">还没有。输入你想学的第一个领域吧。</p>{% endif %}
+</section>
 
 <div class="how">
   <div><b>① 画地图</b><span>把领域拆成 14–24 个知识点，标出谁是谁的前置。</span></div>
   <div><b>② 找位置</b><span>自选水平，或做 9 道诊断题，地图上标出你已经会的。</span></div>
-  <div><b>③ 学一页</b><span>每页 30 分钟：故事、先猜、精学、练习、闯关、费曼讲解。</span></div>
+  <div><b>③ 学一页</b><span>跟着学习页精读，或打开一对一家教，逐题练习薄弱点。</span></div>
   <div><b>④ 点亮它</b><span>闯关及格就点亮这个知识点，回忆题按遗忘曲线安排复习。</span></div>
 </div>
 {% endblock %}

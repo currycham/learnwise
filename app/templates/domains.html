@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% from "domain_cards.html" import domain_cards %}
+{% set heading = '我在学的' if personal else '大家在学的领域' %}
+{% block title %}{{ heading }} · LearnWise{% endblock %}
+{% block body %}
+<a class="small" href="/#{{ 'mine' if personal else 'discover' }}">← 返回首页</a>
+<h1 style="margin:12px 0 20px">{{ heading }}</h1>
+{% if domains %}
+  {{ domain_cards(domains, personal) }}
+{% else %}
+  <p class="muted">{{ '还没有开始学习的领域。' if personal else '还没有公开的领域。' }} <a href="/#ask">开始学习 →</a></p>
+{% endif %}
+{% endblock %}

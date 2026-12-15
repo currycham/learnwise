@@ -277,6 +277,7 @@ html += `<section class="hero">
   <p class="one">${md(C.one_line)}</p>
   <div class="row"><span class="pill lv" title="${LV_TIP[C.level]}">${esc(C.level)}档 · ${LV_TIP[C.level]}</span><span class="pill">约 ${C.minutes || 30} 分钟</span>${(C.aliases || []).map(a => `<span class="pill">${esc(a)}</span>`).join('')}</div>
   ${Object.keys(LW.tiers).length ? `<div class="tiers"><span class="muted">太难或太简单？换一档：</span>${Object.entries(LW.tiers).filter(([lv]) => lv !== C.level).map(([lv, u]) => `<a href="${u}">${lv}档</a>`).join('')}</div>` : ''}
+  ${LW.api ? `<div class="row" style="margin-top:16px"><a class="btn" style="text-decoration:none" href="/p/${LW.pageId}/coach">一对一家教 →</a><span class="muted" style="font-size:14px">从 ${P.chunks.length} 道诊断题开始，一次练一题</span></div>` : ''}
   ${LW.risk ? `<div class="risk">${esc(LW.risk)}</div>` : ''}
   <p class="notice">本页由 AI 基于公开资料生成，经过校验和质检，仍可能有错。可信度：${{ high: '高', medium: '中', low: '低' }[P.confidence.level]}。${md(P.confidence.notes)}</p>
 </section>`;

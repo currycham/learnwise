@@ -14,6 +14,11 @@ for i,name in enumerate(['递归','调用栈'],1):
  db.run('INSERT INTO domain_nodes(domain_id,concept_id,stage,ord) VALUES(1,?,0,?)',i,i)
 data=Path('fixtures/递归.json').read_text()
 db.run("INSERT INTO pages(id,domain_id,concept_id,level,status,data) VALUES(1,1,1,'进阶','ready',?)",data)
+db.run("INSERT INTO users(id,email) VALUES(1,'browser@example.com')")
+db.run("INSERT INTO sessions(token,user_id) VALUES('browser',1)")
+for i in range(2,9):
+ db.run("INSERT INTO domains(id,name,key,status) VALUES(?,?,?,'ready')",i,'领域'+str(i),str(i))
+ db.run("INSERT INTO user_domains(user_id,domain_id) VALUES(1,?)",i)
 `],{cwd:root,env,encoding:'utf8'});
 assert.equal(seed.status,0,seed.stderr);
 let server,chrome,ws, seq=0; const pending=new Map(), errors=[];
@@ -29,7 +34,16 @@ async function checkLayout(name) {
 }
 (async()=>{
  const log=fs.openSync(path.join(tmp,'process.log'),'a');
- server=spawn(python,['-m','uvicorn','app.main:app','--host','127.0.0.1','--port','18406','--workers','1'],{cwd:root,env,stdio:['ignore',log,log]});
+ server=spawn(python,['-c',`
+import uvicorn
+from app import coach, main
+def simulate(uid,data,task,target,**kwargs):
+ if task == 'diagnose':
+  return {'questions':['自定义递归函数时，如何确保它会停下来？','调用栈如何变化？','如何处理嵌套？','递归有什么限制？']}
+ return {'correct':True,'score':4,'feedback':'解释了终止条件。','question':'能举一个反例吗？'}
+coach.request=simulate
+uvicorn.run(main.app,host='127.0.0.1',port=18406)
+`],{cwd:root,env,stdio:['ignore',log,log]});
  const base='http://127.0.0.1:18406';
  for(let i=0;i<80;i++){try{if((await fetch(base+'/healthz')).ok)break;}catch{}await delay(100);}
  chrome=spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',['--headless=new','--no-first-run','--no-default-browser-check','--remote-debugging-port=0',`--user-data-dir=${tmp}/chrome`,'--use-angle=swiftshader','--enable-unsafe-swiftshader','about:blank'],{stdio:['ignore',log,log]});
@@ -50,6 +64,29 @@ async function checkLayout(name) {
  await evaluate('scrollTo(0,document.body.scrollHeight)');await delay(100);
  assert(await evaluate(`(()=>{const r=document.getElementById('next-learning').getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight+1})()`));console.log('PASS next-page status and fixed action');
  await go(base,'/graph');await delay(1500);await checkLayout('mobile-graph');
- await cdp('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});await go(base,'/p/1');await checkLayout('desktop-learn');
+ await cdp('Network.setCookie',{name:'lw_session',value:'browser',url:base});
+ await go(base,'/');await checkLayout('mobile-member');
+ assert.equal(await evaluate("document.querySelectorAll('#mine .dcard').length"),3);
+ assert.equal(await evaluate("document.querySelectorAll('#discover .dcard').length"),6);
+ await go(base,'/domains');await checkLayout('mobile-domains');
+ await go(base,'/my-domains');await checkLayout('mobile-personal');
+ await go(base,'/p/1/coach');await checkLayout('mobile-coach');
+ async function submit(action,selector){
+   await evaluate(`document.querySelector('button[value="${action}"]').click()`);
+   for(let i=0;i<40;i++){await delay(100);if(await evaluate(`!!document.querySelector('${selector}') && !document.querySelector('#coach button').disabled`))return;}
+   throw Error(await evaluate("document.body.innerText"));
+ }
+ await submit('start','#question');await checkLayout('mobile-question');
+ for(let i=0;i<4;i++){
+   await evaluate("document.querySelector('textarea').value='基线条件'");
+   await submit('answer',i===3?'input[name=focus]':'#question');
+ }
+ await checkLayout('mobile-skill-map');
+ await cdp('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
+ await go(base,'/');await checkLayout('desktop-home');
+ await go(base,'/p/1');await checkLayout('desktop-learn');
+ assert(await evaluate("!!document.querySelector('a[href=\"/p/1/coach\"]')"));
+ await go(base,'/p/1/coach');await checkLayout('desktop-coach');
+ await submit('practice','#question');await checkLayout('desktop-practice');
  assert.deepEqual(errors,[],'browser JS errors');console.log('PASS browser runtime (no uncaught JS errors)');
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(async()=>{if(ws)ws.close();if(chrome)chrome.kill();if(server)server.kill();await delay(500);process.exit(process.exitCode||0);});

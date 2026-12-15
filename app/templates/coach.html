@@ -1,0 +1,164 @@
+{% extends "base.html" %}
+{% block title %}{{ concept.name }} · 一对一家教 · LearnWise{% endblock %}
+{% block head %}
+<style>
+main{max-width:940px;overflow-wrap:anywhere}
+.back{font-size:14px;text-decoration:none}
+h1{font-size:32px;margin:12px 0 22px}
+h1 span{font:500 16px var(--f-body);color:var(--muted);white-space:nowrap}
+.study{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(260px,1fr);gap:32px;align-items:start}
+.study h2{font-size:23px}
+.lesson{padding:26px}
+.lesson p{margin:10px 0 20px}
+.lesson .prompt{font-size:19px;white-space:pre-wrap;line-height:1.7}
+.kicker{color:var(--accent);font-weight:600;font-size:14px;margin-bottom:12px}
+.answer{display:block;resize:vertical;min-height:128px;margin:8px 0 14px}
+.targets{display:grid;gap:8px;margin:12px 0 20px;padding:0;border:0}
+.targets label{display:block;padding:10px 12px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
+.targets label:has(:checked){border-color:var(--accent);background:var(--accent-soft)}
+input,progress{accent-color:var(--accent)}
+.controls{justify-content:space-between;gap:6px}
+select{background:var(--surface);border:1px solid var(--line);border-radius:6px;min-height:40px;padding:4px}
+.feedback{white-space:pre-wrap;border-left:3px solid var(--glow);padding:6px 14px;margin:0 0 20px;background:var(--glow-soft)}
+.skill{padding:14px 0;border-bottom:1px solid var(--line);font-size:15px}
+.skill:last-child{border:0}
+.skill .row{justify-content:space-between}
+.skill .meter{height:7px;position:relative;margin:8px 0}
+.skill .meter:after{position:absolute;content:"";inset:0;background:repeating-linear-gradient(90deg,transparent 0 calc(20% - 3px),var(--bg) calc(20% - 3px) 20%)}
+.skill .meter i{background:var(--accent)}
+.skill.active b{color:var(--accent)}
+.skills h2{font-size:20px}
+.skills p{margin:6px 0}
+.plain{color:var(--accent);border:none;background:none;cursor:pointer;font-size:14px;padding:8px 0;min-height:44px}
+.plain:hover{text-decoration:underline}
+.err:empty{display:none}
+#status{margin:12px 0 0}
+summary{cursor:pointer}
+button:disabled{cursor:wait;opacity:.6}
+@media(max-width:720px){.study{grid-template-columns:minmax(0,1fr);gap:22px}.lesson{padding:18px}h1{font-size:27px;margin-bottom:16px}.lesson .prompt{font-size:18px}main{padding-top:16px}}
+</style>
+{% endblock %}
+{% block body %}
+{% set stage = state.get('stage') %}
+{% set testing = stage in ('diagnose','final') %}
+<a class="back" href="/p/{{ pid }}">← 返回学习页</a>
+<h1>{{ concept.name }} <span>· {{ concept.level }}档 / 一对一家教</span></h1>
+<div class="study">
+<div>
+<form class="lesson card" id="coach">
+{% if not stage %}
+  <div class="kicker">第一步 · {{ names|length }} 道诊断题</div>
+  <h2>先看看你已经会了什么</h2>
+  <p>每次只答一题，不会就写「不知道」。答完再看技能图，选一项开始练。每项都达标后，用新场景做一次终测。</p>
+  <fieldset class="targets"><legend class="muted small">这次想练到什么程度？</legend>
+    <label><input type="radio" name="target" value="4" checked> 4 级 · 能独立解决问题</label>
+    <label><input type="radio" name="target" value="5"> 5 级 · 能向别人讲清边界和反例</label>
+  </fieldset>
+  <button class="btn" value="start">开始诊断 →</button>
+{% else %}
+  {% if stage == 'practice' and state.previous %}<details class="small muted"><summary>回看上一题</summary><p style="white-space:pre-wrap">{{ state.previous }}</p></details>{% endif %}
+  {% if state.feedback %}<div class="feedback">{{ state.feedback }}</div>{% endif %}
+  {% if testing or stage == 'practice' %}
+    <div class="kicker">{% if testing %}{{ '起点诊断' if stage == 'diagnose' else '综合终测' }} · 第 {{ state.focus + 1 }} / {{ state.questions|length }} 题{% else %}一对一练习 · 第 {{ state.turns + 1 }} 题{% endif %}</div>
+    <p class="prompt" id="question">{{ state.question }}</p>
+    <textarea class="input answer" name="answer" aria-labelledby="question" placeholder="写下你的思路或实际结果…" maxlength="3000" required></textarea>
+    <div class="row controls">
+      <button class="btn" value="answer">提交回答 →</button>
+      {% if stage == 'practice' %}<button class="plain" value="explain" formnovalidate>直接讲解这一题</button>{% endif %}
+    </div>
+    {% if testing %}<p class="small muted">全部答完后再看反馈。不会也可以直接写「不知道」。</p>{% endif %}
+  {% elif stage == 'map' %}
+    <h2>选一项继续练</h2>
+    <fieldset class="targets">
+    {% for name in names %}
+      {% set sk = state.skills[loop.index0] %}
+      {% if sk.level < state.target %}
+      <label><input type="radio" name="focus" value="{{ loop.index0 }}" {{ 'checked' if loop.index0 == state.focus }}> {{ name }} {% if loop.index0 == state.focus %}<small style="color:var(--accent)">推荐</small>{% endif %}</label>
+      {% endif %}
+    {% endfor %}
+    </fieldset>
+    <button class="btn" value="practice">开始练习 →</button>
+  {% elif stage == 'review' %}
+    <h2>换个角度试一题</h2>
+    <p>这次试着不看笔记，独立写出判断依据。</p>
+    <button class="btn" value="practice">继续练习 →</button>
+  {% elif stage == 'ready' %}
+    <h2>准备好综合终测了</h2>
+    <p>每项技能各一题，最后做一道综合题。全部达到 {{ state.target }} 级就完成本页训练。</p>
+    <button class="btn" value="final">开始终测 →</button>
+  {% elif stage == 'done' %}
+    <h2>完成 {{ state.target }} 级训练</h2>
+    {% set weakest = state.skills|max(attribute='misses') %}
+    {% if weakest.misses %}<p>最值得回顾的是「{{ names[state.skills.index(weakest)] }}」。之前有 {{ weakest.misses }} 次没答完整，回顾时可以再试着讲给别人听。</p>
+    {% else %}<p>这次没有记录到错题。回学习页试试把它讲给别人听。</p>{% endif %}
+    <a class="btn" href="/p/{{ pid }}#feynman">试试费曼讲解 →</a>
+  {% endif %}
+  {% if stage in ('practice','map') %}
+    <div style="margin-top:14px"><label class="small muted">下一题难度
+      <select name="difficulty"><option>适中</option><option>简单</option><option>挑战</option></select>
+    </label></div>
+  {% endif %}
+{% endif %}
+<p id="status" role="status" class="small muted"></p>
+<p id="error" class="err" role="alert"></p>
+</form>
+<div class="row controls">
+<span class="small muted">{{ '进度已保存到你的账号' if stage else '进度按账号自动保存' }} · 使用每日 AI 额度</span>
+{% if stage %}<button class="plain" type="submit" form="coach" value="reset" formnovalidate>重新开始</button>{% endif %}
+</div>
+</div>
+<aside class="skills">
+{% if testing %}
+<h2>测评进度</h2>
+<div class="meter"><i style="width:{{ state.focus * 100 / state.questions|length }}%"></i></div>
+<p class="small muted">已答 {{ state.focus }} 题 · 目标 {{ state.target }} 级</p>
+{% else %}
+<h2>{{ '我的技能图' if stage else '本页技能' }}</h2>
+{% if stage %}
+<p class="muted small">目标 {{ state.target }} 级 · 已达标 {{ state.skills|selectattr('level','ge',state.target)|list|length }} / {{ names|length }}</p>
+{% endif %}
+{% for name in names %}
+<div class="skill {{ 'active' if stage in ('map','practice') and loop.index0 == state.focus }}">
+  <b>{{ '%02d'|format(loop.index) }}　{{ name }}</b>
+  {% if stage %}
+    {% set sk = state.skills[loop.index0] %}
+    <div class="meter"><i style="width:{{ (sk.level or sk.estimate) * 20 }}%;{% if not sk.level %}opacity:.35{% endif %}"></i></div>
+    <div class="row small muted"><span>{{ sk.level or sk.estimate }}/5 · {{ levels[sk.level or sk.estimate] }}</span><span>{{ '已达标' if sk.level >= state.target else ('已确认' if sk.level else '初估 · 待确认') }}</span></div>
+    {% if sk.note %}<details class="small muted"><summary>上次卡在哪里</summary>{{ sk.note }}</details>{% endif %}
+  {% endif %}
+</div>
+{% endfor %}
+<p class="small muted">初估只供选练。两次独立作答才能确认等级，讲解或提示后紧接的一题不计入。简单题最高计 3 级。</p>
+{% endif %}
+</aside>
+</div>
+{% endblock %}
+{% block script %}
+<script>
+const form = document.getElementById('coach');
+let busy = false;
+form.onsubmit = async event => {
+  event.preventDefault();
+  if (busy) return;
+  const action = event.submitter.value;
+  if (action === 'reset' && !confirm('清除本页的家教进度，重新选择目标？')) return;
+  const body = Object.fromEntries(new FormData(form));
+  for (const key of ['target', 'focus']) if (key in body) body[key] = Number(body[key]);
+  if (action !== 'answer') delete body.answer;
+  const error = document.getElementById('error'), status = document.getElementById('status');
+  error.textContent = '';
+  busy = true;
+  for (const control of form.elements) control.disabled = true;
+  status.textContent = action === 'answer' ? '正在看你的回答…' : '正在准备…';
+  try {
+    await api('/api/pages/{{ pid }}/coach', {...body, action, version: {{ version }}});
+    location.replace(location.pathname);
+  } catch (e) {
+    error.textContent = e.message;
+    status.textContent = '';
+    for (const control of form.elements) control.disabled = false;
+    busy = false;
+  }
+};
+</script>
+{% endblock %}

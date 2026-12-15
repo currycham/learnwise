@@ -151,6 +151,15 @@ CREATE TABLE IF NOT EXISTS cards (
     UNIQUE (user_id, page_id, idx)
 );
 CREATE INDEX IF NOT EXISTS idx_cards_due ON cards (user_id, due_at);
+-- 每个账号、学习页独立的家教进度。版本号防止旧标签页覆盖新答案。
+CREATE TABLE IF NOT EXISTS coaching (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, page_id)
+);
 -- 后台任务：生成领域地图、诊断题、学习页
 CREATE TABLE IF NOT EXISTS jobs (
     id INTEGER PRIMARY KEY,

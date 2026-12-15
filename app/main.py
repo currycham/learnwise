@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from . import auth, db, jobs, pipeline, prompts
+from . import auth, coach, db, jobs, pipeline, prompts
 from .config import (INVITE_CODE, MODEL_DISCLOSURE, ROOT, SITE_URL, USER_DAILY_AI, USER_DAILY_DOMAINS,
                      USER_DAILY_PAGES)
 from .llm import BudgetExceeded, LLMError, chat, chat_json, spent_today
@@ -54,7 +54,8 @@ def page(request: Request, name: str, status_code: int = 200, **ctx):
     ctx.setdefault("user", auth.current_user(request))
     if ctx["user"] and "due" not in ctx:
         ctx["due"] = db.one("SELECT COUNT(*) AS n FROM cards WHERE user_id = ? AND due_at <= ?", ctx["user"]["id"], auth.ts(auth.now()))["n"]
-    return tpl.TemplateResponse(request, name, ctx, status_code=status_code)
+    headers = {"Cache-Control": "private, no-store"} if ctx["user"] else None
+    return tpl.TemplateResponse(request, name, ctx, status_code=status_code, headers=headers)
 
 
 def bj_today_utc() -> str:
@@ -123,21 +124,41 @@ def next_page_info(p: dict, graph: dict, prog: dict[int, str]) -> dict | None:
 
 
 # ---------- 页面 ----------
+def public_domains(limit: int = -1) -> list[dict]:
+    return db.all_("""SELECT d.id, d.name, d.summary, d.category,
+                            (SELECT COUNT(*) FROM domain_nodes n WHERE n.domain_id = d.id) AS nodes,
+                            (SELECT COUNT(*) FROM pages p WHERE p.domain_id = d.id AND p.status = 'ready') AS pages
+                     FROM domains d WHERE d.status = 'ready' ORDER BY pages DESC, d.id DESC LIMIT ?""", limit)
+
+
+def personal_domains(user_id: int, limit: int = -1) -> list[dict]:
+    return db.all_("""SELECT d.id, d.name, d.status, u.label,
+                            (SELECT COUNT(*) FROM domain_nodes n WHERE n.domain_id = d.id) AS nodes,
+                            (SELECT COUNT(*) FROM progress p WHERE p.user_id = u.user_id AND p.domain_id = d.id AND p.status = 'lit') AS lit
+                     FROM user_domains u JOIN domains d ON d.id = u.domain_id
+                     WHERE u.user_id = ? ORDER BY u.updated_at DESC, d.id DESC LIMIT ?""", user_id, limit)
+
+
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request):
     user = auth.current_user(request)
-    domains = db.all_("""SELECT d.id, d.name, d.summary, d.category,
-                                (SELECT COUNT(*) FROM domain_nodes n WHERE n.domain_id = d.id) AS nodes,
-                                (SELECT COUNT(*) FROM pages p WHERE p.domain_id = d.id AND p.status = 'ready') AS pages
-                         FROM domains d WHERE d.status = 'ready' ORDER BY pages DESC, d.id DESC LIMIT 200""")
-    mine = []
-    if user:
-        mine = db.all_("""SELECT d.id, d.name, d.status, u.label,
-                                 (SELECT COUNT(*) FROM domain_nodes n WHERE n.domain_id = d.id) AS nodes,
-                                 (SELECT COUNT(*) FROM progress p WHERE p.user_id = u.user_id AND p.domain_id = d.id AND p.status = 'lit') AS lit
-                          FROM user_domains u JOIN domains d ON d.id = u.domain_id WHERE u.user_id = ? ORDER BY u.updated_at DESC""", user["id"])
-    due = db.one("SELECT COUNT(*) AS n FROM cards WHERE user_id = ? AND due_at <= ?", user["id"], auth.ts(auth.now()))["n"] if user else 0
-    return page(request, "index.html", user=user, domains=domains, mine=mine, due=due)
+    graph_stats = db.one("""SELECT COUNT(DISTINCT n.domain_id) AS domains, COUNT(DISTINCT n.concept_id) AS nodes
+                            FROM domain_nodes n JOIN domains d ON d.id = n.domain_id WHERE d.status = 'ready'""")
+    coaching = db.one("""SELECT p.id,c.name,p.level FROM coaching t JOIN pages p ON p.id=t.page_id
+                         JOIN concepts c ON c.id=p.concept_id WHERE t.user_id=? AND p.status='ready'
+                         AND t.state!='{}' ORDER BY t.updated_at DESC,t.rowid DESC LIMIT 1""", user["id"]) if user else None
+    return page(request, "index.html", user=user, domains=public_domains(limit=6), coaching=coaching,
+                mine=personal_domains(user["id"], limit=3) if user else [], graph_stats=graph_stats)
+
+
+@app.get("/domains", response_class=HTMLResponse)
+def domains_page(request: Request):
+    return page(request, "domains.html", domains=public_domains(), personal=False)
+
+
+@app.get("/my-domains", response_class=HTMLResponse)
+def my_domains_page(request: Request, user=Depends(auth.require_user)):
+    return page(request, "domains.html", user=user, domains=personal_domains(user["id"]), personal=True)
 
 
 @app.get("/login", response_class=HTMLResponse)
@@ -584,6 +605,33 @@ def page_data(pid: int) -> dict:
     if not p:
         raise HTTPException(404, "")
     return db.loads(p["data"], {})
+
+
+@app.get("/p/{pid}/coach", response_class=HTMLResponse)
+def coaching_page(request: Request, pid: int, user=Depends(auth.require_user)):
+    data = page_data(pid)
+    version, state = coach.load(user["id"], pid)
+    names = [c["title"] for c in data["chunks"]]
+    return page(request, "coach.html", user=user, pid=pid, concept=data["concept"], names=names,
+                state=state, version=version, levels=coach.LEVELS)
+
+
+@app.post("/api/pages/{pid}/coach")
+def api_coach(pid: int, body: coach.Turn, user=Depends(auth.require_user)):
+    data = page_data(pid)
+    version, state = coach.load(user["id"], pid)
+    if version != body.version:
+        coach.conflict()
+    if body.action != "reset":
+        quota(user, "ai")
+    try:
+        updated = coach.advance(user["id"], data, state, body)
+    except BudgetExceeded as e:
+        raise HTTPException(429, str(e))
+    except LLMError:
+        raise HTTPException(503, "家教暂时无法完成这一步，进度未变，请重试。")
+    coach.save(user["id"], pid, version, updated)
+    return {"ok": True}
 
 
 class FeynmanIn(BaseModel):

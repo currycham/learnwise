@@ -1,0 +1,17 @@
+{% macro domain_cards(domains, personal=false) %}
+<div class="grid">
+  {% for d in domains %}
+  <a class="dcard" href="/d/{{ d.id }}">
+    {% if not personal and d.category %}<span class="cat">{{ d.category }}</span>{% endif %}
+    <b>{{ d.name }}</b>
+    {% if personal %}
+      <span class="sum">{% if d.status != 'ready' %}{{ '地图生成中…' if d.status == 'pending' else '生成失败，点进去重试' }}{% else %}点亮 {{ d.lit }} / {{ d.nodes }}{% if d.label %} · {{ d.label }}{% endif %}{% endif %}</span>
+      {% if d.nodes %}<div class="meter"><i style="width:{{ (d.lit / d.nodes * 100)|round }}%"></i></div>{% endif %}
+    {% else %}
+      <span class="sum">{{ d.summary }}</span>
+      <span class="small muted">{{ d.nodes }} 个知识点 · {{ d.pages }} 页已生成</span>
+    {% endif %}
+  </a>
+  {% endfor %}
+</div>
+{% endmacro %}
